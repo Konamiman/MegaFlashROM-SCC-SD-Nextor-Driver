@@ -17,7 +17,9 @@ Eight variants are built by default:
 | `Nextor-<ver>.MegaFlashSDSCC.2-slots.NoRomDisk.ROM`     | Two SD card slots, no ROM disk support.                                           |
 | `Nextor-<ver>.MegaFlashSDSCC.2-slots.NoRomDisk.Recovery.ROM` | Same as above with the recovery header.                                      |
 
-`<ver>` is the kernel version reported by the Nextor SDK (`nextor-kernel-version.txt`), and any kernel-base variant suffix (e.g. `.NO_UNDOC`) is picked up automatically from the `NEXTOR_BASE` filename, see [Building](#building) below.
+`<ver>` is the kernel version reported by the Nextor SDK (`nextor-kernel-version.txt`), see [Building](#building) below.
+
+The driver doesn't use undocumented Z80 instructions, so the ROMs work on Z180-based MSX machines too, as long as they are built with a kernel base that doesn't use them either (see [Building](#building)).
 
 The 1-slot vs 2-slots distinction matches the hardware configuration of the cartridge. The Recovery variants are intended to be saved on the SD card and loaded from the cartridge's recovery menu; the regular variants are flashed directly to the cartridge ROM.
 
@@ -32,7 +34,6 @@ The NoRomDisk variants don't have ROM disk support at all: the SD card slots are
 | `recovery_header.asm` | 512-byte identification header prepended to the Recovery variants.                                   |
 | `Makefile`            | Build rules; see below.                                                                              |
 | `docker-build.sh`     | Wrapper that builds the ROMs in the Nextor dev Docker image (no local toolchain needed).             |
-| `build-all.sh`        | Builds the ROMs against every kernel base-file variant found in a directory, with the local toolchain. |
 | `tools/`              | `MFRFLASH.COM`, a tool to flash the ROMs from the MSX itself (C source and its own Makefile); see [The MFRFLASH tool](#the-mfrflash-tool). |
 | `external/Nextor`     | Git submodule pointing at the Nextor repo, sparse-checkout to the `sdk/` directory only.             |
 
@@ -58,7 +59,7 @@ The tool needs MSX-DOS 2 or Nextor (it relies on the mapper support routines) an
 
 ## Development environment
 
-The quickest path needs **nothing but Docker**: see [Building with the Nextor dev Docker image](#building-with-the-nextor-dev-docker-image) below, which supplies the toolchain, the SDK and the kernel base files for you (no submodule or base file to fetch). To build with a local toolchain instead, you need:
+The quickest path needs **nothing but Docker**: see [Building with the Nextor dev Docker image](#building-with-the-nextor-dev-docker-image) below, which supplies the toolchain, the SDK and the kernel base file for you (no submodule or base file to fetch). To build with a local toolchain instead, you need:
 
 - [**Nestor80**](https://github.com/Konamiman/Nestor80) (`N80`) on your `PATH`, or pointed at via the `N80` make variable.
 - **`mknexrom`** on your `PATH`, or pointed at via the `MKNEXROM` make variable. The source lives in the Nextor repository under `buildtools/sources/mknexrom.c`.
@@ -116,17 +117,15 @@ There are two ways to build: with the **Nextor dev Docker image** (no local tool
 
 ### Building with the Nextor dev Docker image
 
-The [`nextor-dev`](https://github.com/Konamiman/Nextor/pkgs/container/nextor-dev) image bundles `N80`, `mknexrom`, SDCC, the Nextor SDK and both kernel base-file variants, and presets `NEXTOR_BASE` / `NEXTOR_SDK`, so a build needs nothing else on your machine - not even the `external/Nextor` submodule. The `docker-build.sh` wrapper runs the build in a container, mounting this repository and writing the ROMs (and `MFRFLASH.COM`) into `bin/` owned by you (not root):
+The [`nextor-dev`](https://github.com/Konamiman/Nextor/pkgs/container/nextor-dev) image bundles `N80`, `mknexrom`, SDCC, the Nextor SDK and the kernel base file, and presets `NEXTOR_BASE` / `NEXTOR_SDK`, so a build needs nothing else on your machine - not even the `external/Nextor` submodule. The `docker-build.sh` wrapper runs the build in a container, mounting this repository and writing the ROMs (and `MFRFLASH.COM`) into `bin/` owned by you (not root):
 
 ```sh
-./docker-build.sh                       # all eight ROMs and MFRFLASH.COM, default kernel base
+./docker-build.sh                       # all eight ROMs and MFRFLASH.COM
 ./docker-build.sh tools                 # just MFRFLASH.COM
-./docker-build.sh --variant NO_UNDOC    # build against the NO_UNDOC kernel base
-./docker-build.sh --variant all         # build against every base variant
 ./docker-build.sh clean                 # any extra args are passed to make
 ```
 
-`--variant <suffix>` selects one of the image's kernel base files (`kernel_base<suffix>.dat`). There is a single suffix, `NO_UNDOC` (no undocumented Z80 opcodes, for Z180-based machines); the other variant is the default, suffix-less base, selected by omitting `--variant`. The driver itself uses no undocumented opcodes, so it is assembled the same way for both variants; the variant suffix is reflected in the output ROM names, exactly as with a local build. This repo builds eight ROMs per base variant, so `--variant all` builds against every base file the image ships in a single container (sixteen ROMs in all; this runs `build-all.sh`, described below, inside the image). Run `./docker-build.sh --help` for the full list.
+Images built after [Nextor PR #286](https://github.com/Konamiman/Nextor/pull/286) ship a single kernel base file, which doesn't use undocumented Z80 instructions. Older images (up to and including `3.0.0-r2`) ship two: a default one that does use them, and a `kernel_base.NO_UNDOC.dat` one that doesn't. `docker-build.sh` uses the `.NO_UNDOC` base file whenever the image has one, so the ROMs are free of undocumented instructions with either kind of image. Run `./docker-build.sh --help` for the details.
 
 The image tag used by default is the kernel version this driver is built for (`3.0.0`); override it with `--image <ref>` or the `NEXTOR_IMAGE` environment variable. Note that the image's `latest` tag tracks stable kernel releases only, so it is not what you want while the driver targets a prerelease.
 
@@ -138,26 +137,13 @@ The build needs a Nextor kernel base file, supplied via `NEXTOR_BASE`:
 NEXTOR_BASE=/path/to/Nextor-3.0.0.base.dat make
 ```
 
-That produces all eight ROM variants, plus `MFRFLASH.COM`, in the `bin/` directory. `make roms` builds only the ROMs and `make tools` only the tool (the latter needs SDCC but no kernel base file; it can also be built standalone with `make -C tools`).
+That produces all eight ROM variants, plus `MFRFLASH.COM`, in the `bin/` directory (the version in the ROM names comes from the SDK, not from the base filename). `make roms` builds only the ROMs and `make tools` only the tool (the latter needs SDCC but no kernel base file; it can also be built standalone with `make -C tools`).
 
-The driver uses no undocumented Z80 opcodes, so for a build compatible with Z180-based MSX machines just point `NEXTOR_BASE` at an undoc-free kernel base:
+The kernel base must not use undocumented Z80 instructions either, or the ROMs won't work on Z180-based machines. Nextor builds that include [Nextor PR #286](https://github.com/Konamiman/Nextor/pull/286) produce a single kernel base file, which is fine. Older ones produce two, and the one to use is the `.NO_UNDOC` one:
 
 ```sh
 NEXTOR_BASE=/path/to/Nextor-3.0.0.base.NO_UNDOC.dat make
 ```
-
-The Nextor base filename's variant suffix (e.g. `.NO_UNDOC`) is mirrored in the output ROM filenames (the version in them comes from the SDK, not from the base filename). This only works when the base file follows one of the two naming conventions (`Nextor-<ver>.base[<suffix>].dat` or `kernel_base[<suffix>].dat`); a base file named otherwise yields ROM names with no variant suffix.
-
-#### Building against every kernel base variant
-
-To build the ROMs for all the kernel base-file variants at once (the local counterpart of `docker-build.sh --variant all`), point `NEXTOR_KERNEL_BASE_DIR` at the directory holding the base files and run `build-all.sh`:
-
-```sh
-NEXTOR_KERNEL_BASE_DIR=/path/to/Nextor/bin/kernel-base ./build-all.sh
-NEXTOR_KERNEL_BASE_DIR=/path/to/Nextor/bin/kernel-base ./build-all.sh clean-bin all   # extra args go to make
-```
-
-There is no list of variants to maintain: the script scans the directory and builds against every `.dat` file there named by either convention the Makefile understands (`Nextor-<ver>.base[<suffix>].dat`, as built by the Nextor repository, or `kernel_base[<suffix>].dat`, as shipped in the Docker image). With the two variants of Nextor 3.0 that is sixteen ROMs. If the directory mixes base files from several kernel versions, the ones matching the SDK's version are used (and the script stops if none do). Run `./build-all.sh --help` for the details.
 
 ### Building without `make`
 
@@ -194,7 +180,6 @@ The other variants are slight modifications of the same recipe:
   cat tmp/recovery_header.bin Nextor-<ver>.MegaFlashSDSCC.1-slot.ROM \
       > Nextor-<ver>.MegaFlashSDSCC.1-slot.Recovery.ROM
   ```
-- **NO_UNDOC**: just use a `Nextor-<ver>.base.NO_UNDOC.dat` kernel base in the `mknexrom` call; no special assembly flags are needed since the driver doesn't use undocumented opcodes.
 
 ## Make variables
 
