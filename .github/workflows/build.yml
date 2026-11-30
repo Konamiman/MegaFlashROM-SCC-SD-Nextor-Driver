@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 # The Nextor dev Docker image supplies the whole toolchain (N80, mknexrom), the
-# Nextor SDK and the kernel base files, so CI just runs the build inside it via
+# Nextor SDK and the kernel base file, so CI just runs the build inside it via
 # docker-build.sh — no .NET, Nestor80 download, Nextor checkout, mknexrom build
 # or kernel-base build needed.
 #
@@ -40,35 +40,30 @@ jobs:
         with:
           submodules: false
 
-      # The image provides the SDK, the kernel base files and SDCC;
-      # docker-build.sh runs build-all.sh inside it, which builds against
-      # every base-file variant the image ships, writing the ROMs to bin/
-      # owned by the runner user. The default make target also builds the
-      # MFRFLASH.COM tool (once, it doesn't depend on the kernel base).
-      - name: Build driver ROMs against every kernel base variant, and the tools
-        run: ./docker-build.sh --image "$NEXTOR_IMAGE" --variant all
+      # The image provides the SDK, the kernel base file and SDCC;
+      # docker-build.sh runs make inside it, writing the ROMs and the
+      # MFRFLASH.COM tool to bin/ owned by the runner user.
+      - name: Build driver ROMs and the tools
+        run: ./docker-build.sh --image "$NEXTOR_IMAGE"
 
-      # Eight ROMs (1-slot and 2-slots, each with and without ROM disk
-      # support, each plain and with the recovery header) for each of the two
-      # kernel base variants: 16 in all.
-      - name: Confirm all 16 ROMs were produced
+      # Eight ROMs: 1-slot and 2-slots, each with and without ROM disk
+      # support, each plain and with the recovery header.
+      - name: Confirm all 8 ROMs were produced
         run: |
           set -e
           n=0
-          for base in "" .NO_UNDOC; do
-            for slots in .1-slot .2-slots; do
-              for nord in "" .NoRomDisk; do
-                for rec in "" .Recovery; do
-                  name="bin/Nextor-*.MegaFlashSDSCC${slots}${nord}${rec}${base}.ROM"
-                  f="$(ls $name 2>/dev/null || true)"
-                  [ -n "$f" ] && [ -s "$f" ] || { echo "Missing or empty: $name"; exit 1; }
-                  n=$((n + 1))
-                done
+          for slots in .1-slot .2-slots; do
+            for nord in "" .NoRomDisk; do
+              for rec in "" .Recovery; do
+                name="bin/Nextor-*.MegaFlashSDSCC${slots}${nord}${rec}.ROM"
+                f="$(ls $name 2>/dev/null || true)"
+                [ -n "$f" ] && [ -s "$f" ] || { echo "Missing or empty: $name"; exit 1; }
+                n=$((n + 1))
               done
             done
           done
           total=$(ls bin/*.ROM | wc -l)
-          [ "$total" -eq 16 ] || { echo "Expected 16 ROMs in bin/, found $total"; ls bin; exit 1; }
+          [ "$total" -eq 8 ] || { echo "Expected 8 ROMs in bin/, found $total"; ls bin; exit 1; }
           echo "OK: $n ROMs present and non-empty"
 
       - name: Confirm the flashing tool was produced
